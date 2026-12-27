@@ -17,6 +17,7 @@ jobs:
           - "3.3"
           - "3.4"
           - "4.0"
+          - "4.1"
         rails-version:
           - "6.1"
           - "7.0"
@@ -41,6 +42,17 @@ jobs:
             rails-version: "main"
           - ruby-version: "4.0"
             rails-version: "6.1"
+          - ruby-version: "4.1"
+            rails-version: "6.1"
+          # These Rails releases don't run on Ruby 4.1 themselves: 7.0 doesn't
+          # declare tsort, 7.1.6 and 8.0.5.2 pass json 3 an option it rejects.
+          # Drop the 8.0 line once a Rails 8.0 release has the json fix.
+          - ruby-version: "4.1"
+            rails-version: "7.0"
+          - ruby-version: "4.1"
+            rails-version: "7.1"
+          - ruby-version: "4.1"
+            rails-version: "8.0"
           - rails-version: "8.0"
             assets-pipeline: "sprockets"
           - rails-version: "8.1"

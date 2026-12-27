@@ -1231,16 +1231,17 @@ class CommandsTest < ActiveSupport::TestCase
 
   # A pin with no CDN in its comment is a jspm pin, and jspm can't build the
   # version this one is moving to either. The pin that comes out names esm.run,
-  # so the next command goes straight there.
+  # so the next command goes straight there. update always moves to the latest
+  # release, so this needs a package whose latest release no longer changes.
   test "update falls back for a pin whose CDN can't build the new version" do
-    importmap_config(%(pin "mermaid" # @10.6.0))
+    importmap_config(%(pin "react-hot-loader" # @4.13.0))
 
     out, _err = run_importmap_command("update")
 
     # update names the pin's key, not a spec: the version it moves to is the
     # CDN's to resolve, the same way a bare update has always worked.
-    assert_match(/jspm couldn't resolve "mermaid" \(.+\); trying esm\.run/, out)
-    assert_match %r{^pin "mermaid" # @1[12]\.\d+\.\d+ \(esm\.run\)$}, File.read("#{@tmpdir}/dummy/config/importmap.rb")
+    assert_match(/jspm couldn't resolve "react-hot-loader" \(.+\); trying esm\.run/, out)
+    assert_includes File.read("#{@tmpdir}/dummy/config/importmap.rb"), %(pin "react-hot-loader" # @4.13.1 (esm.run)\n)
   end
 
   # pristine restores what a pin already says. Moving a package to another CDN
