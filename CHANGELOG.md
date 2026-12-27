@@ -4,7 +4,10 @@
 
 ### Added
 
-- **Ruby 4.1 is supported**, and tested in CI on every Rails from 7.0 to main.
+- **Ruby 4.1 is supported** on Rails 7.2.4 and later in the 7.2 series, 8.1 and
+  main. Rails 7.0, 7.1 (up to 7.1.6) and 8.0 (up to 8.0.5.2) don't run on it:
+  7.0 needs the `tsort` Ruby no longer ships, and 7.1 and 8.0 pass an option the
+  json 3 that comes with Ruby 4.1 rejects.
 
 ## 2.1.0 (2026-10-16)
 
