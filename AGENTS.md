@@ -9,7 +9,7 @@ This is a **maintained fork that still tracks upstream**. The `upstream` remote 
 
 ## Tech Stack
 
-- **Ruby**: >= 3.1 (CI: 3.1–4.0) | **Rails**: >= 6.0 (CI: 6.1 → main, sprockets and propshaft)
+- **Ruby**: >= 3.1 (CI: 3.1–4.1) | **Rails**: >= 6.0 (CI: 6.1 → main, sprockets and propshaft)
 - **Runtime deps**: railties, activesupport, actionpack — nothing else. Thor comes with railties.
 - **CLI**: Thor (`lib/importmap/commands.rb`, installed into apps as `bin/importmap`)
 - **Testing**: Minitest via `ActiveSupport::TestCase` against `test/dummy`; the CI matrix is Appraisal gemfiles under `gemfiles/`

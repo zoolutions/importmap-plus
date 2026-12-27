@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Ruby 4.1 is supported**, and tested in CI on every Rails from 7.0 to main.
+
 ## 2.1.0 (2026-10-16)
 
 ### Added
