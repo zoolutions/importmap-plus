@@ -49,6 +49,9 @@ class Importmap::ImportScanner
   # lookbehind of IMPORT_REGEXP can't look past. Not the dot of a number, after
   # which a new statement can start.
   SPACED_DOT_REGEXP = /(?<![\w$])((?!\d)[\w$]*+)(?<!\.)\.\s+/.freeze # :nodoc:
+  # Whether there is any such dot to look for: the search above stops at every
+  # word, and hardly any file has one.
+  SPACED_KEYWORD_REGEXP = /\.\s+(?:import|from)/.freeze # :nodoc:
   # A run of `\uXXXX` is taken at once: two can be the halves of one character.
   ESCAPE_REGEXP = /((?:\\u\h{4})+)|\\u\{(\h{1,6})\}|\\x(\h{2})|\\(\r\n|.)/m.freeze # :nodoc:
 
@@ -78,7 +81,7 @@ class Importmap::ImportScanner
         append(code, token)
         token.interpolated.each { |inner| append(code, inner) }
       end
-      code.gsub(SPACED_DOT_REGEXP, "\\1.")
+      code.match?(SPACED_KEYWORD_REGEXP) ? code.gsub(SPACED_DOT_REGEXP, "\\1.") : code
     end
 
     def append(code, token)
