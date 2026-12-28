@@ -16,14 +16,18 @@ class Importmap::JavascriptLexer
 
   BLOCK_COMMENT_REGEXP = %r{/\*.*?\*/}m.freeze # :nodoc:
   LINE_COMMENT_REGEXP = %r{//[^\n]*}.freeze # :nodoc:
-  # Unterminated, a string simply doesn't match and its quote is stepped over.
-  STRING_REGEXP = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/m.freeze # :nodoc:
+  STRING_REGEXPS = {
+    '"' => /"(?:[^"\\\n]|\\.)*+"/m,
+    "'" => /'(?:[^'\\\n]|\\.)*+'/m
+  }.freeze # :nodoc:
   # The body allows an escape or a character class, since both can hold the
   # delimiter.
-  REGEXP_LITERAL_REGEXP = %r{/(?![*/])(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+/[dgimsuvy]*}.freeze # :nodoc:
+  REGEXP_LITERAL_REGEXP = %r{/(?![*/])(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*+\])++/[dgimsuvy]*}.freeze # :nodoc:
   # A template read without its nested templates: the fallback for a file with
   # one that never closes.
-  FLAT_TEMPLATE_REGEXP = /`(?:[^`\\]|\\.)*`/m.freeze # :nodoc:
+  FLAT_TEMPLATE_REGEXP = /`(?:[^`\\]|\\.)*+`/m.freeze # :nodoc:
+  # How far a string or a regex literal that doesn't close can have been read.
+  REST_OF_LINE_REGEXP = /(?:[^\\\n]|\\.)*+/m.freeze # :nodoc:
   TEMPLATE_TEXT_REGEXP = /(?:[^`\\$]|\\.|\$(?!\{))+/m.freeze # :nodoc:
   SPACE_REGEXP = /\s+/.freeze # :nodoc:
   # Whole words, so a keyword is never found at the end of an identifier, and
@@ -33,17 +37,18 @@ class Importmap::JavascriptLexer
   # What a regex literal can follow. A `}` is taken for the end of a block:
   # dividing an object literal or a function is the rarer of the two.
   BEFORE_REGEXP = (%w[ ( , = : \[ ! & | ? { } ; + - * % ~ ^ < > ... ] +
-    %w[ return throw typeof case in of do else yield await delete void instanceof new ]).to_h { |token| [ token, true ] }.freeze # :nodoc:
+    %w[ return throw typeof case in of do else yield await delete void instanceof new default ]).to_h { |token| [ token, true ] }.freeze # :nodoc:
   # The keywords whose parentheses end in a statement, not in a value.
   BEFORE_CONDITION = %w[ if while for with ].freeze # :nodoc:
 
   def initialize(source)
     @scanner = StringScanner.new(source)
     @previous = nil
-    @after_dot = false
+    @before_previous = nil
     @parentheses = []
     @regexp_next = true
     @nested_templates = true
+    @unclosed = {}
   end
 
   # Every character of the source, in order, as Tokens of kind :block_comment,
@@ -58,7 +63,7 @@ class Importmap::JavascriptLexer
     def next_token
       if (text = @scanner.scan(SPACE_REGEXP))
         Token.new(:code, text)
-      elsif (text = @scanner.scan(BLOCK_COMMENT_REGEXP))
+      elsif (text = scan_block_comment)
         Token.new(:block_comment, text)
       elsif (text = @scanner.scan(LINE_COMMENT_REGEXP))
         Token.new(:line_comment, text)
@@ -71,28 +76,66 @@ class Importmap::JavascriptLexer
     end
 
     def scan_literal
-      @scanner.scan(STRING_REGEXP) || scan_template || (@regexp_next && @scanner.scan(REGEXP_LITERAL_REGEXP)) || nil
+      scan_template || scan_string_or_regexp
+    end
+
+    def scan_string_or_regexp
+      opener = @scanner.peek(1)
+
+      if (string = STRING_REGEXPS[opener])
+        scan_closed(opener, string) { @scanner.match?(REST_OF_LINE_REGEXP) }
+      elsif opener == "/" && @regexp_next
+        scan_closed(opener, REGEXP_LITERAL_REGEXP) { @scanner.match?(REST_OF_LINE_REGEXP) }
+      end
+    end
+
+    def scan_block_comment
+      scan_closed("/*", BLOCK_COMMENT_REGEXP) { @scanner.rest_size } if @scanner.match?(%r{/\*})
+    end
+
+    def scan_flat_template
+      scan_closed("`", FLAT_TEMPLATE_REGEXP) { @scanner.rest_size }
+    end
+
+    # An opener that never closes is stepped over, and so is every other of its
+    # kind in the stretch that was searched (the block's value, in bytes):
+    # searching again from each would be quadratic.
+    def scan_closed(opener, regexp)
+      start = @scanner.pos
+      return if @unclosed[opener]&.cover?(start)
+
+      @scanner.scan(regexp) || begin
+        @unclosed[opener] = start...(start + yield)
+        nil
+      end
     end
 
     def scan_code
       text = @scanner.scan(CODE_REGEXP)
-      property = @previous == "."
 
       case text
       when "("
-        @parentheses.push(!@after_dot && BEFORE_CONDITION.include?(@previous))
+        @parentheses.push(condition_next?)
         follow(text, regexp_next: true)
       when ")"
         follow(text, regexp_next: @parentheses.pop || false)
       else
-        follow(text, regexp_next: !property && BEFORE_REGEXP.key?(text))
+        follow(text, regexp_next: @previous != "." && BEFORE_REGEXP.key?(text))
       end
 
       text
     end
 
+    # Whether the parenthesis about to open holds the condition of a statement:
+    # `if (`, but not `a.if(`; `for await (`, but not `await (`.
+    def condition_next?
+      return @before_previous == "for" if @previous == "await"
+
+      @before_previous != "." && BEFORE_CONDITION.include?(@previous)
+    end
+
     def follow(text, regexp_next:)
-      @after_dot = @previous == "."
+      @before_previous = @previous
       @previous = text
       @regexp_next = regexp_next
     end
@@ -103,13 +146,13 @@ class Importmap::JavascriptLexer
     # quadratic.
     def scan_template
       return unless @scanner.match?(/`/)
-      return @scanner.scan(FLAT_TEMPLATE_REGEXP) unless @nested_templates
+      return scan_flat_template unless @nested_templates
 
       start = @scanner.pos
-      state = [ @previous, @after_dot, @parentheses, @regexp_next ]
+      state = [ @previous, @before_previous, @parentheses, @regexp_next ]
       closed = skip_template
       stop = @scanner.pos
-      @previous, @after_dot, @parentheses, @regexp_next = state
+      @previous, @before_previous, @parentheses, @regexp_next = state
       @scanner.pos = start
 
       if closed
@@ -118,7 +161,7 @@ class Importmap::JavascriptLexer
         text
       else
         @nested_templates = false
-        @scanner.scan(FLAT_TEMPLATE_REGEXP)
+        scan_flat_template
       end
     end
 
@@ -146,9 +189,9 @@ class Importmap::JavascriptLexer
           end
         elsif @scanner.skip(/`/)
           open.push(:template)
-        elsif @scanner.skip(SPACE_REGEXP) || @scanner.skip(BLOCK_COMMENT_REGEXP) || @scanner.skip(LINE_COMMENT_REGEXP)
+        elsif @scanner.skip(SPACE_REGEXP) || scan_block_comment || @scanner.skip(LINE_COMMENT_REGEXP)
           next
-        elsif @scanner.skip(STRING_REGEXP) || (@regexp_next && @scanner.skip(REGEXP_LITERAL_REGEXP))
+        elsif scan_string_or_regexp
           follow("literal", regexp_next: false)
         else
           case scan_code

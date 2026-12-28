@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- **Ruby 4.1 is supported** on Rails 7.2.4 and later in the 7.2 series, 8.1 and
+  main. Rails 7.0, 7.1 (up to 7.1.6) and 8.0 (up to 8.0.5.2) don't run on it:
+  7.0 doesn't declare `tsort`, a bundled gem since Ruby 4.1, and 7.1 and 8.0
+  pass an option the json 3 that comes with Ruby 4.1 rejects.
+
 ### Fixed
 
 - **A valid ES module is no longer kept remote as "not an ES module".** A `/`
@@ -11,15 +18,9 @@
   `apexcharts/core@8.10.2` was pinned to its CDN URL, and `doctor` reported the
   vendored file as an error. Literals and comments are now told apart by a small
   lexer (`Importmap::JavascriptLexer`). A pin this already left with
-  `(remote: not an ES module)` stays remote until you run
-  `bin/importmap pin <package> --vendor`.
-
-### Added
-
-- **Ruby 4.1 is supported** on Rails 7.2.4 and later in the 7.2 series, 8.1 and
-  main. Rails 7.0, 7.1 (up to 7.1.6) and 8.0 (up to 8.0.5.2) don't run on it:
-  7.0 doesn't declare `tsort`, a bundled gem since Ruby 4.1, and 7.1 and 8.0
-  pass an option the json 3 that comes with Ruby 4.1 rejects.
+  `(remote: not an ES module)` stays remote: `bin/importmap pin <package>
+  --vendor` vendors it and skips this check from then on, while `unpin` and
+  `pin` start over with the check in place.
 
 ## 2.1.0 (2026-10-16)
 

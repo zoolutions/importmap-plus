@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "timeout"
 require "importmap/javascript_lexer"
 
 class Importmap::JavascriptLexerTest < ActiveSupport::TestCase
@@ -24,6 +25,8 @@ class Importmap::JavascriptLexerTest < ActiveSupport::TestCase
     assert_literals [ "/a/" ], "[.../a/.exec(x)]"
     assert_literals [ "/a/" ], "function f(){}/a/.test(x)"
     assert_literals [ "/a/" ], "/a/.test(x)"
+    assert_literals [ "/a/" ], "export default/a/"
+    assert_literals [], "a.default/b/c"
     assert_literals [ "/[/*`]/" ], "x=/[/*`]/"
   end
 
@@ -31,6 +34,8 @@ class Importmap::JavascriptLexerTest < ActiveSupport::TestCase
     assert_literals [ "/a/" ], "if(x)/a/.test(y)"
     assert_literals [ "/a/" ], "while (f(x)) /a/.test(y)"
     assert_literals [ "/a/" ], "for(const a of(b))/a/.test(y)"
+    assert_literals [ "/[/*]/" ], "for await(const a of b)/[/*]/.test(y)"
+    assert_literals [], "await(a)/b/c"
   end
 
   test "a property named like a keyword is a value" do
@@ -79,12 +84,29 @@ class Importmap::JavascriptLexerTest < ActiveSupport::TestCase
     assert_literals [ template ], template
   end
 
+  test "a string or regex literal that never closes does not hide the next one" do
+    assert_literals [ '"c"' ], %(x="a\\"b\ny="c")
+    assert_literals [ "/c/" ], %(x=/a[b\ny=/c/)
+    assert_literals [ '"b"', "'c'" ], %(x=`${"b";y='c'), "read again without nested templates"
+  end
+
+  # The files come from a CDN. Retrying at every opener would make each of
+  # these take minutes; read once, they take a fraction of a second.
+  test "openers that never close are not searched for again" do
+    size = 50_000
+
+    [ "`" + "\\`" * size, '"' + '\\"' * size, "'" + "\\'" * size, "=/[" * size, "=/\\/" * size, "/* " * size,
+      "`${" + '"' + '\\"' * size, "`${" + "/* " * size, "`${" + "=/[" * size ].each do |source|
+      assert_equal source.length, Timeout.timeout(5) { tokens(source).sum { |token| token.text.length } }
+    end
+  end
+
   private
     def tokens(source)
       Importmap::JavascriptLexer.new(source).tokens
     end
 
-    def assert_literals(expected, source)
-      assert_equal expected, tokens(source).select { |token| token.kind == :literal }.map(&:text), source
+    def assert_literals(expected, source, message = source)
+      assert_equal expected, tokens(source).select { |token| token.kind == :literal }.map(&:text), message
     end
 end
