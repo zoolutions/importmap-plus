@@ -78,7 +78,30 @@ class Importmap::ImportScannerTest < ActiveSupport::TestCase
 
   test "a method called import is not an import" do
     assert_equal [], scan(%(loader.import("./a.js"); reimport("./b.js");))
-    assert_equal [], scan(%(loader./* lazily */import("./a.js")))
+    [ "loader./* lazily */import", "loader. import", "loader. /* lazily */ import", "l1.// lazily\nimport", "f()?. import" ].each do |call|
+      assert_equal [], scan(%(#{call}("./a.js"))), call
+    end
+  end
+
+  test "an import after a number that ends in a dot is read" do
+    assert_equal [ [ "lit", :static ] ], scan(%(const a = 1.\nimport "lit"))
+  end
+
+  test "the escapes in a specifier are decoded" do
+    assert_equal [ [ "./café.js", :static ] ], scan('import "./caf\\u00e9.js"')
+    assert_equal [ [ "./a.js", :dynamic ] ], scan('import("\\x2e\\/\\u{61}.js")')
+    assert_equal [ [ "./😀.js", :static ] ], scan('import "./\\ud83d\\ude00.js"')
+    assert_equal [ [ "./it's.js", :static ] ], scan("import './it\\'s.js'")
+    assert_equal [ [ "./\\u0061.js", :static ] ], scan('import "./\\\\u0061.js"')
+    assert_equal [ [ "./ab.js", :static ] ], scan("import './a\\\nb.js'")
+  end
+
+  test "a string whose escapes name no module is ignored" do
+    assert_equal [], scan('import "./a\\nb.js"')
+    assert_equal [], scan('import "\\u0020"')
+    [ 'import "./\\ud83d.js"', 'import "./\\u{ffffff}.js"' ].each do |source|
+      assert_equal [ [ "./\uFFFD.js", :static ] ], scan(source).map { |specifier, kind| [ specifier.squeeze("\uFFFD"), kind ] }
+    end
   end
 
   test "import.meta.url is not an import" do

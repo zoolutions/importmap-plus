@@ -45,6 +45,13 @@ class Importmap::ImportScanner
   # the lexer misread can still offer up prose.
   SPECIFIER_REGEXP = /\A(?!.*\$\{)[^\s`]*\w[^\s`]*\z/.freeze # :nodoc:
 
+  # A dot and the space between it and the property it names, which the
+  # lookbehind of IMPORT_REGEXP can't look past. Not the dot of a number, after
+  # which a new statement can start.
+  SPACED_DOT_REGEXP = /(?<![\w$])((?!\d)[\w$]*+)(?<!\.)\.\s+/.freeze # :nodoc:
+  # A run of `\uXXXX` is taken at once: two can be the halves of one character.
+  ESCAPE_REGEXP = /((?:\\u\h{4})+)|\\u\{(\h{1,6})\}|\\x(\h{2})|\\(\r\n|.)/m.freeze # :nodoc:
+
   attr_reader :source
 
   def initialize(source)
@@ -53,7 +60,7 @@ class Importmap::ImportScanner
 
   def imports
     @imports ||= code.scan(IMPORT_REGEXP).filter_map do |dynamic, static|
-      specifier = @strings[(dynamic || static).to_i]
+      specifier = unescape(@strings[(dynamic || static).to_i])
       next unless specifier.match?(SPECIFIER_REGEXP)
 
       Import.new(specifier: specifier, kind: dynamic ? :dynamic : :static)
@@ -61,8 +68,7 @@ class Importmap::ImportScanner
   end
 
   private
-    # The source with each comment a space (but none after a dot, where it would
-    # hide that `import` is a property), each string its number in @strings,
+    # The source with each comment a space, each string its number in @strings,
     # and each regex literal and template a pair of backticks, a template's
     # followed by the code it interpolates.
     def code
@@ -72,19 +78,37 @@ class Importmap::ImportScanner
         append(code, token)
         token.interpolated.each { |inner| append(code, inner) }
       end
-      code
+      code.gsub(SPACED_DOT_REGEXP, "\\1.")
     end
 
     def append(code, token)
       if token.kind == :code
         code << token.text
       elsif token.kind != :literal
-        code << " " unless code.end_with?(".")
+        code << " "
       elsif token.text.start_with?('"', "'")
         code << %("#{@strings.size}")
         @strings << token.text[1..-2]
       else
         code << "``"
+      end
+    end
+
+    # The string's value, which is what the browser resolves. An escaped control
+    # character becomes a space: no specifier holds either.
+    def unescape(string)
+      return string unless string.include?("\\")
+
+      string.gsub(ESCAPE_REGEXP) do
+        if $1
+          [ $1.delete("\\\\u") ].pack("H*").encode("UTF-8", "UTF-16BE", invalid: :replace, undef: :replace)
+        elsif (code_point = $2 || $3)
+          [ code_point.hex ].pack("U").scrub
+        elsif $4.match?(/[\r\n]/)
+          ""
+        else
+          $4.match?(/[bfnrtv0]/) ? " " : $4
+        end
       end
     end
 end

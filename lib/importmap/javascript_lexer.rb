@@ -47,8 +47,8 @@ class Importmap::JavascriptLexer
   BEFORE_REGEXP = (%w[ ( , = : \[ ! & | ? { } ; + - * % ~ ^ < > ... ] +
     %w[ return throw typeof case in of do else yield await delete void instanceof new default ]).to_h { |token| [ token, true ] }.freeze # :nodoc:
   # What makes the `{` after it an object literal, which is then divided. After
-  # anything else it is taken for a block, a function or a class: a `:` can be
-  # a label's, and dividing the object of `{a: {} / 2}` is the rarer of the two.
+  # anything else it is taken for a block, a function or a class, but for a `:`
+  # in an object literal: elsewhere that can be a label's or a case's.
   BEFORE_OBJECT = BEFORE_REGEXP.except("{", "}", ";", ":", ">", "do", "else").freeze # :nodoc:
   # The keywords whose parentheses end in a statement, not in a value.
   BEFORE_CONDITION = %w[ if while for with ].freeze # :nodoc:
@@ -172,7 +172,11 @@ class Importmap::JavascriptLexer
       @before_previous != "." && BEFORE_CONDITION.include?(@previous)
     end
 
+    # Whether the `{` about to open is an object literal's. @braces holds what
+    # #follow is told at the `}` of each open one: false for an object.
     def object_next?
+      return @braces.last == false if @previous == ":"
+
       @before_previous != "." && BEFORE_OBJECT.key?(@previous)
     end
 
