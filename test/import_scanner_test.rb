@@ -104,8 +104,8 @@ class Importmap::ImportScannerTest < ActiveSupport::TestCase
   end
 
   test "an escape that is no character is read as the replacement character" do
-    [ 'import "./\\ud83d.js"', 'import "./\\u{ffffff}.js"' ].each do |source|
-      assert_equal [ [ "./\uFFFD.js", :static ] ], scan(source).map { |specifier, kind| [ specifier.squeeze("\uFFFD"), kind ] }
+    [ 'import "./\\ud83d.js"', 'import "./\\u{d83d}.js"', 'import "./\\u{ffffff}.js"' ].each do |source|
+      assert_equal [ [ "./\uFFFD.js", :static ] ], scan(source)
     end
   end
 

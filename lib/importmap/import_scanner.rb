@@ -106,7 +106,8 @@ class Importmap::ImportScanner
         if $1
           [ $1.delete("\\\\u") ].pack("H*").encode("UTF-8", "UTF-16BE", invalid: :replace, undef: :replace)
         elsif (code_point = $2 || $3)
-          [ code_point.hex ].pack("U").scrub
+          character = [ code_point.hex ].pack("U")
+          character.valid_encoding? ? character : "\uFFFD"
         elsif $4.match?(/[\r\n]/)
           ""
         else
