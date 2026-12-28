@@ -58,6 +58,8 @@ class Importmap::JavascriptLexerTest < ActiveSupport::TestCase
       "`${a.replace(/[`}]/g,'')}`",
       "`${(a)/2+`${b/2}`}`",
       "`${a/* ` } */}`",
+      "`${()=>{if(`${b}`)/[`}]/.test(c)}}`",
+      "`${f(`${b}`)/2+`}`}`",
       "`\\`\\${`",
       "`$ $$ {}`"
     ].each { |template| assert_literals [ template ], "x=#{template};y/z/w" }
@@ -66,6 +68,11 @@ class Importmap::JavascriptLexerTest < ActiveSupport::TestCase
   test "a template that never closes does not take the rest of the file with it" do
     assert_literals [ "`a${`", "'c'" ], "x=`a${`;y='c'"
     assert_literals [ "'c'" ], "x=`a;y='c'"
+  end
+
+  test "code between two literals or comments is one token" do
+    assert_equal [ [ :code, "a = b(" ], [ :literal, "'c'" ], [ :code, ") / d; " ], [ :line_comment, "// e" ] ],
+      tokens("a = b('c') / d; // e").map(&:to_a)
   end
 
   test "an apostrophe in a line comment opens no string" do

@@ -18,9 +18,10 @@
   `apexcharts/core@8.10.2` was pinned to its CDN URL, and `doctor` reported the
   vendored file as an error. Literals and comments are now told apart by a small
   lexer (`Importmap::JavascriptLexer`). A pin this already left with
-  `(remote: not an ES module)` stays remote: `bin/importmap pin <package>
-  --vendor` vendors it and skips this check from then on, while `unpin` and
-  `pin` start over with the check in place.
+  `(remote: not an ES module)` stays remote, also when you `pin` it again.
+  `bin/importmap pin <package> --vendor` vendors it, and this check is skipped
+  for it from then on. To keep the check, `unpin` the package first, then `pin`
+  it.
 
 ## 2.1.0 (2026-10-16)
 

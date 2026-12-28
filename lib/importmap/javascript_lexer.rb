@@ -52,10 +52,21 @@ class Importmap::JavascriptLexer
   end
 
   # Every character of the source, in order, as Tokens of kind :block_comment,
-  # :line_comment, :literal or :code.
+  # :line_comment, :literal or :code. Code that nothing interrupts is one Token,
+  # not one for each word and operator of it.
   def tokens
     tokens = []
-    tokens << next_token until @scanner.eos?
+
+    until @scanner.eos?
+      token = next_token
+
+      if token.kind == :code && tokens.last&.kind == :code
+        tokens.last.text << token.text
+      else
+        tokens << token
+      end
+    end
+
     tokens
   end
 
@@ -71,7 +82,8 @@ class Importmap::JavascriptLexer
         follow(text, regexp_next: false)
         Token.new(:literal, text)
       else
-        Token.new(:code, scan_code)
+        # A copy: #tokens appends to it, and what it was is still @previous.
+        Token.new(:code, scan_code.dup)
       end
     end
 
@@ -170,6 +182,7 @@ class Importmap::JavascriptLexer
     # way to a SystemStackError. A number is the braces open in a `${…}`.
     def skip_template
       @scanner.getch
+      @parentheses = []
       open = [ :template ]
 
       until open.empty?
@@ -179,7 +192,6 @@ class Importmap::JavascriptLexer
           @scanner.skip(TEMPLATE_TEXT_REGEXP)
           if @scanner.skip(/\$\{/)
             open.push(0)
-            @parentheses = []
             follow("{", regexp_next: true)
           elsif @scanner.skip(/`/)
             open.pop
