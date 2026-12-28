@@ -28,9 +28,11 @@ class Importmap::ImportScanner
   #
   # The closing `[),]` on the dynamic branch is what makes a computed
   # specifier — `import(name)`, `import("./" + name)` — match nothing
-  # rather than match half of something; it is the same test
-  # Importmap::ModuleInspector::COMPUTED_IMPORT_REGEXP makes from the other
-  # side, and the two must agree about which files hold one.
+  # rather than match half of something.
+  # Importmap::ModuleInspector::COMPUTED_IMPORT_REGEXP makes the same test from
+  # the other side, on the source itself: a string with an escaped quote or a
+  # line comment before it still reads as computed there, which only keeps a
+  # package remote.
   IMPORT_REGEXP = /
     (?<![\w.$])
     (?:
@@ -59,7 +61,8 @@ class Importmap::ImportScanner
   end
 
   private
-    # The source with each comment a space, each string its number in @strings,
+    # The source with each comment a space (but none after a dot, where it would
+    # hide that `import` is a property), each string its number in @strings,
     # and each regex literal and template a pair of backticks, a template's
     # followed by the code it interpolates.
     def code
@@ -76,7 +79,7 @@ class Importmap::ImportScanner
       if token.kind == :code
         code << token.text
       elsif token.kind != :literal
-        code << " "
+        code << " " unless code.end_with?(".")
       elsif token.text.start_with?('"', "'")
         code << %("#{@strings.size}")
         @strings << token.text[1..-2]

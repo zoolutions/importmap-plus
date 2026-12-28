@@ -78,6 +78,7 @@ class Importmap::ImportScannerTest < ActiveSupport::TestCase
 
   test "a method called import is not an import" do
     assert_equal [], scan(%(loader.import("./a.js"); reimport("./b.js");))
+    assert_equal [], scan(%(loader./* lazily */import("./a.js")))
   end
 
   test "import.meta.url is not an import" do
