@@ -73,6 +73,12 @@ class Importmap::DoctorTest < ActiveSupport::TestCase
     end
   end
 
+  test "a string that ends in from is not an unpinned import" do
+    in_app "vendor/javascript/choices.js" => %(export const d={a:"Pick one to choose from",b:"x"};) do |root|
+      assert_empty doctor_for(root) { pin "choices" }.diagnose
+    end
+  end
+
   test "a bare specifier a key defines exactly is fine" do
     in_app "vendor/javascript/shoelace.js" => %(import "lit";), "vendor/javascript/lit.js" => %(export default 1) do |root|
       doctor = doctor_for(root) do

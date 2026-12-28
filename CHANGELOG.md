@@ -22,6 +22,20 @@
   `bin/importmap pin <package> --vendor` vendors it, and this check is skipped
   for it from then on. To keep the check, `unpin` the package first, then `pin`
   it.
+- **Text inside a string is no longer taken for an import.** A string ending in
+  the word `from` was joined to the string after it, so `bin/importmap doctor`
+  reported `{a:"Pick one to choose from",b:"x"}` as an unpinned import of `,b:`,
+  and missed a real import written right after such a string. An import
+  statement spelled out in a string or a template literal is now ignored too, by
+  `doctor` and by `config.importmap.preload_strategy = :reachable`. An
+  `import()` in a template's `${…}` still counts.
+- **An import written after a division is no longer hidden.** A `/` after an
+  object literal (`{a:1}/2`) or a variable named `of` was read as the start of
+  a regex literal, which could swallow the code after it on the same line.
+- **Escapes in a specifier are decoded**, so `import "caf\u00e9"` is
+  checked against the pin of `café`.
+- **`import("./it's.js")` is read as a plain string**, by `doctor` and by the
+  check that decides whether a package can be vendored.
 
 ## 2.1.0 (2026-10-16)
 

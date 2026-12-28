@@ -25,7 +25,7 @@ class Importmap::ModuleInspector
   # followed by a negative lookahead, `\s*` backtracks to zero and the lookahead
   # then reads the space rather than the quote, so `import( "crypt" )` reads as
   # computed.
-  COMPUTED_IMPORT_REGEXP = /(?<![\w.$])import\s*\((?!\s*["'][^"']*["']\s*[),])/.freeze # :nodoc:
+  COMPUTED_IMPORT_REGEXP = /(?<![\w.$])import\s*\((?!\s*(?:"[^"]*"|'[^']*')\s*[),])/.freeze # :nodoc:
   # A worker is fetched as its own top-level script and never goes through the
   # import map, so its URL has to exist on its own.
   # The qualifier group catches `new window.Worker(…)` and `new self.Worker(…)`;
@@ -123,14 +123,6 @@ class Importmap::ModuleInspector
     @code ||= without_block_comments
   end
 
-  # #code with its line comments discounted too, for Importmap::ImportScanner:
-  # prose such as `// e.g. 'en' from 'en-US'` reads as an import otherwise.
-  # Strings and regex literals are still consumed whole first, so the `//` of
-  # `"https://…"` or `/\/\//` never opens a comment.
-  def code_without_line_comments
-    @code_without_line_comments ||= without_block_comments(line_comments: true)
-  end
-
   private
     def statements
       @statements ||= without_block_comments(statements_only: true)
@@ -150,13 +142,12 @@ class Importmap::ModuleInspector
     # With +statements_only+ the line comments go too, and every literal is
     # emptied rather than kept — its delimiters stay, so `import "x"` still
     # reads as an import statement while the text inside it stops being read
-    # as code at all. With +line_comments+ alone they go but literals are
-    # kept, for the import scanner.
-    def without_block_comments(statements_only: false, line_comments: statements_only)
+    # as code at all.
+    def without_block_comments(statements_only: false)
       tokens.each_with_object(+"") do |token, kept|
         case token.kind
         when :block_comment then next
-        when :line_comment  then kept << token.text unless line_comments
+        when :line_comment  then kept << token.text unless statements_only
         when :literal       then kept << (statements_only ? token.text[0, 1] * 2 : token.text)
         else kept << token.text
         end
