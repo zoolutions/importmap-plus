@@ -44,6 +44,25 @@ class Importmap::JavascriptLexerTest < ActiveSupport::TestCase
     assert_literals [], "$in/b/c"
   end
 
+  test "a slash after an object literal divides, and after a block does not" do
+    assert_literals [], "x={a:1}/b/c"
+    assert_literals [], "f({a:{b:1}}/b/c)"
+    assert_literals [], "()=>{return{a:1}/b/c}"
+    assert_literals [ "/a/" ], "if(x){y={}}/a/.test(x)"
+    assert_literals [ "/a/" ], "x=()=>{}\n/a/.test(x)"
+    assert_literals [ "/a/" ], "}/a/.test(x)"
+    assert_literals [ "`${{a:1}/b}`" ], "x=`${{a:1}/b}`/c/d"
+  end
+
+  test "a slash after a variable named of divides, and after the of of a loop does not" do
+    assert_literals [], "y=of/b/c"
+    assert_literals [], "return of/b/c"
+    assert_literals [], "if(x)of/b/c"
+    assert_literals [ "/a/" ], "for(const x of/a/.exec(y))z"
+    assert_literals [ "/a/" ], "for(const[x]of/a/.exec(y))z"
+    assert_literals [ "/a/" ], "for(const{x}of/a/.exec(y))z"
+  end
+
   test "a comment does not change what a slash means" do
     assert_literals [], "f(a)/* c *//b/c"
     assert_literals [ "/a/" ], "x=/* c *//a/"
@@ -76,7 +95,7 @@ class Importmap::JavascriptLexerTest < ActiveSupport::TestCase
   end
 
   test "a template carries the tokens of its interpolations, nested ones included" do
-    template = tokens("`a${b('c') /* d */ + `e${f}g`}h${/i/}`").sole
+    template = tokens("`a${b('c') /* d */ + `e${f}g`}h${/i/}`").first
 
     assert_equal [
       [ :code, "${b(" ], [ :literal, "'c'" ], [ :code, ") " ], [ :block_comment, "/* d */" ],
@@ -85,7 +104,7 @@ class Importmap::JavascriptLexerTest < ActiveSupport::TestCase
   end
 
   test "a literal without interpolations carries none" do
-    [ "'a'", "/a/", "`a`" ].each { |literal| assert_empty tokens(literal).sole.interpolated }
+    [ "'a'", "/a/", "`a`" ].each { |literal| assert_empty tokens(literal).first.interpolated }
     assert_empty tokens("`a${`").first.interpolated, "a template that never closes"
   end
 

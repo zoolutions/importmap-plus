@@ -151,6 +151,11 @@ class Importmap::ImportScannerTest < ActiveSupport::TestCase
     assert_equal [ [ "lit", :static ] ], scan(%(import a/* the library */from"lit"))
   end
 
+  test "a division on the same line does not hide an import" do
+    assert_equal [ [ "./x.js", :static ] ], scan(%(const r={a:1}/2;import"./x.js";const q=4/2))
+    assert_equal [ [ "./x.js", :static ] ], scan(%(const of=4;const y=of/2;import"./x.js";const q=4/2))
+  end
+
   test "an import with attributes or options is read" do
     assert_equal [ [ "./a.json", :static ] ], scan(%(import a from "./a.json" with { type: "json" };))
     assert_equal [ [ "./a.json", :dynamic ] ], scan(%(import("./a.json", { with: { type: "json" } })))

@@ -9,8 +9,9 @@ require "strscan"
 # inside out.
 #
 # Two things need more than a regexp. A `/` opens a regex literal or divides
-# depending on what came before it, and before a `)` that means what came
-# before its `(`: `if (x) /re/` against `f(x) / 2`. And a template literal
+# depending on what came before it, and before a `)` or a `}` that means what
+# came before its opener: `if (x) /re/` against `f(x) / 2`, `if (x) {} /re/`
+# against `y = {} / 2`. And a template literal
 # holds code that can hold further templates.
 class Importmap::JavascriptLexer
   NO_TOKENS = [].freeze # :nodoc:
@@ -42,10 +43,13 @@ class Importmap::JavascriptLexer
   # `++`, `--` and `...`, which mean something else than their last character.
   CODE_REGEXP = /[\p{Word}$]+|\+\+|--|\.\.\.|./m.freeze # :nodoc:
 
-  # What a regex literal can follow. A `}` is taken for the end of a block:
-  # dividing an object literal or a function is the rarer of the two.
+  # What a regex literal can follow.
   BEFORE_REGEXP = (%w[ ( , = : \[ ! & | ? { } ; + - * % ~ ^ < > ... ] +
     %w[ return throw typeof case in of do else yield await delete void instanceof new default ]).to_h { |token| [ token, true ] }.freeze # :nodoc:
+  # What makes the `{` after it an object literal, which is then divided. After
+  # anything else it is taken for a block, a function or a class: a `:` can be
+  # a label's, and dividing the object of `{a: {} / 2}` is the rarer of the two.
+  BEFORE_OBJECT = BEFORE_REGEXP.except("{", "}", ";", ":", ">", "do", "else").freeze # :nodoc:
   # The keywords whose parentheses end in a statement, not in a value.
   BEFORE_CONDITION = %w[ if while for with ].freeze # :nodoc:
 
@@ -54,6 +58,7 @@ class Importmap::JavascriptLexer
     @previous = nil
     @before_previous = nil
     @parentheses = []
+    @braces = []
     @regexp_next = true
     @nested_templates = true
     @unclosed = {}
@@ -145,6 +150,13 @@ class Importmap::JavascriptLexer
         follow(text, regexp_next: true)
       when ")"
         follow(text, regexp_next: @parentheses.pop || false)
+      when "{"
+        @braces.push(!object_next?)
+        follow(text, regexp_next: true)
+      when "}"
+        follow(text, regexp_next: @braces.empty? || @braces.pop)
+      when "of"
+        follow(text, regexp_next: loop_of?)
       else
         follow(text, regexp_next: @previous != "." && BEFORE_REGEXP.key?(text))
       end
@@ -158,6 +170,20 @@ class Importmap::JavascriptLexer
       return @before_previous == "for" if @previous == "await"
 
       @before_previous != "." && BEFORE_CONDITION.include?(@previous)
+    end
+
+    def object_next?
+      @before_previous != "." && BEFORE_OBJECT.key?(@previous)
+    end
+
+    # Whether the `of` just read is the one of `for (const x of y)`, which
+    # follows what the loop declares, rather than a variable of that name.
+    def loop_of?
+      case @previous
+      when "]", "}" then true
+      when /\A[\p{Word}$]+\z/ then @before_previous == "." || !BEFORE_REGEXP.key?(@previous)
+      else false
+      end
     end
 
     def follow(text, regexp_next:)
@@ -174,10 +200,10 @@ class Importmap::JavascriptLexer
       return scan_flat_template unless @nested_templates
 
       start = @scanner.pos
-      state = [ @previous, @before_previous, @parentheses, @regexp_next ]
+      state = [ @previous, @before_previous, @parentheses, @braces, @regexp_next ]
       interpolated = scan_interpolations
       stop = @scanner.pos
-      @previous, @before_previous, @parentheses, @regexp_next = state
+      @previous, @before_previous, @parentheses, @braces, @regexp_next = state
       @scanner.pos = start
 
       if interpolated
@@ -198,6 +224,7 @@ class Importmap::JavascriptLexer
       tokens = []
       @scanner.getch
       @parentheses = []
+      @braces = []
       open = [ :template ]
 
       until open.empty?
@@ -207,6 +234,7 @@ class Importmap::JavascriptLexer
           @scanner.skip(TEMPLATE_TEXT_REGEXP)
           if (text = @scanner.scan(/\$\{/))
             open.push(0)
+            @braces.push(true)
             append(tokens, Token.new(:code, text))
             follow("{", regexp_next: true)
           elsif @scanner.skip(/`/)

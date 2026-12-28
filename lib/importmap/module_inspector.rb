@@ -25,7 +25,7 @@ class Importmap::ModuleInspector
   # followed by a negative lookahead, `\s*` backtracks to zero and the lookahead
   # then reads the space rather than the quote, so `import( "crypt" )` reads as
   # computed.
-  COMPUTED_IMPORT_REGEXP = /(?<![\w.$])import\s*\((?!\s*["'][^"']*["']\s*[),])/.freeze # :nodoc:
+  COMPUTED_IMPORT_REGEXP = /(?<![\w.$])import\s*\((?!\s*(?:"[^"]*"|'[^']*')\s*[),])/.freeze # :nodoc:
   # A worker is fetched as its own top-level script and never goes through the
   # import map, so its URL has to exist on its own.
   # The qualifier group catches `new window.Worker(…)` and `new self.Worker(…)`;

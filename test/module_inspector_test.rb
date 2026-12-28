@@ -4,6 +4,11 @@ require "test_helper"
 require "importmap/module_inspector"
 
 class Importmap::ModuleInspectorTest < ActiveSupport::TestCase
+  test "a dynamic import of a string holding the other kind of quote is not computed" do
+    assert_empty Importmap::ModuleInspector.new(%(import("it's"))).reasons
+    assert_equal [ "dynamic imports" ], Importmap::ModuleInspector.new(%(import("it's" + name))).reasons
+  end
+
   test "a package whose imports are all bare specifiers can be vendored" do
     inspector = inspect_source(%(import r from"crypt";import t from"charenc";export default r))
 
