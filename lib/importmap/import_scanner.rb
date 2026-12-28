@@ -1,26 +1,21 @@
 # frozen_string_literal: true
 
-require "importmap/module_inspector"
+require "importmap/javascript_lexer"
 
 # Every module specifier a JavaScript file names, in source order, with whether
 # the browser resolves it while linking the module or later at runtime. What an
 # import map has to define, read back out of the files the map serves.
 #
-# Like Importmap::ModuleInspector and Importmap::PackageGraph::IMPORT_REGEXP
-# this reads the source with regexes rather than parsing JavaScript, so an
-# import statement spelled out inside a string literal is reported too — unless
-# what it names can't be a module specifier at all — and a form the regexp
-# can't read — a magic comment between the keyword and the
-# specifier, a specifier built at runtime — isn't reported at all. Both
-# mistakes are the cautious direction for the one caller: a specifier reported
-# that the browser never asks for costs a pin, and a specifier missed leaves
-# the app exactly as broken as it was before anyone ran the check.
+# Importmap::JavascriptLexer says what is code, and only code is searched for
+# the keywords: a `from` that ends one string says nothing about the string
+# after it, and an import statement spelled out inside a string, a template or
+# a comment is text — `/** @typedef {import('./slide.js').Slide} */`, or prose
+# like `// 'en' from 'en-US'`. The code in a template's `${…}` does run, so an
+# import in there is reported.
 #
-# Comments are discounted first, through
-# ModuleInspector#code_without_line_comments, because a published bundle is
-# full of `/** @typedef {import('./slide.js').Slide} */` — type annotations
-# naming files the package never loads — and app code is full of prose like
-# `// 'en' from 'en-US'`.
+# A specifier built at runtime isn't reported at all, which is the cautious
+# direction for the one caller: a specifier missed leaves the app exactly as
+# broken as it was before anyone ran the check.
 class Importmap::ImportScanner
   Import = Struct.new(:specifier, :kind, keyword_init: true) # :nodoc:
 
@@ -28,26 +23,24 @@ class Importmap::ImportScanner
   # `import "x"` and the `from "x"` that ends `import a from "x"`,
   # `import {a} from "x"`, `import * as a from "x"`, `export {a} from "x"` and
   # `export * from "x"`. The lookbehind keeps `loader.import(` and identifiers
-  # ending in `import` or `from` out, and the dynamic branch comes first so an
-  # `import(` is never read as the bare form.
+  # ending in `import` or `from` out. It is matched against
+  # #code, where a string is its number in @strings.
   #
   # The closing `[),]` on the dynamic branch is what makes a computed
-  # specifier — `import(name)`, `import(`./${lang}.js`)` — match nothing
+  # specifier — `import(name)`, `import("./" + name)` — match nothing
   # rather than match half of something; it is the same test
   # Importmap::ModuleInspector::COMPUTED_IMPORT_REGEXP makes from the other
   # side, and the two must agree about which files hold one.
   IMPORT_REGEXP = /
     (?<![\w.$])
     (?:
-      import\s*\(\s*(["'])([^"'\n]*)\1\s*[),] |
-      (?:from|import)\s*(["'])([^"'\n]*)\3
+      import\s*\(\s*"(\d+)"\s*[),] |
+      (?:from|import)\s*"(\d+)"
     )
   /x.freeze # :nodoc:
-  # What a quoted `from "…"` or `import "…"` has to hold to name a module
-  # rather than be prose the regexp above found in a string: something, no
-  # whitespace or backtick, no `${` interpolation, and at least one word
-  # character — `"from" attribute for the "`, `["import",","]` and
-  # `` `import("${url}")` `` are all strings, never specifiers.
+  # What a string has to hold to name a module: something, no whitespace or
+  # backtick, no `${` interpolation, and at least one word character. A file
+  # the lexer misread can still offer up prose.
   SPECIFIER_REGEXP = /\A(?!.*\$\{)[^\s`]*\w[^\s`]*\z/.freeze # :nodoc:
 
   attr_reader :source
@@ -57,10 +50,38 @@ class Importmap::ImportScanner
   end
 
   def imports
-    @imports ||= Importmap::ModuleInspector.new(source).code_without_line_comments.scan(IMPORT_REGEXP).filter_map do |_, dynamic, _, static|
-      next unless (dynamic || static).match?(SPECIFIER_REGEXP)
+    @imports ||= code.scan(IMPORT_REGEXP).filter_map do |dynamic, static|
+      specifier = @strings[(dynamic || static).to_i]
+      next unless specifier.match?(SPECIFIER_REGEXP)
 
-      dynamic ? Import.new(specifier: dynamic, kind: :dynamic) : Import.new(specifier: static, kind: :static)
+      Import.new(specifier: specifier, kind: dynamic ? :dynamic : :static)
     end
   end
+
+  private
+    # The source with each comment a space, each string its number in @strings,
+    # and each regex literal and template a pair of backticks, a template's
+    # followed by the code it interpolates.
+    def code
+      @strings = []
+      code = +""
+      Importmap::JavascriptLexer.new(source).tokens.each do |token|
+        append(code, token)
+        token.interpolated.each { |inner| append(code, inner) }
+      end
+      code
+    end
+
+    def append(code, token)
+      if token.kind == :code
+        code << token.text
+      elsif token.kind != :literal
+        code << " "
+      elsif token.text.start_with?('"', "'")
+        code << %("#{@strings.size}")
+        @strings << token.text[1..-2]
+      else
+        code << "``"
+      end
+    end
 end

@@ -3,16 +3,24 @@
 require "strscan"
 
 # Splits JavaScript into comments, literals and the code between them, for
-# Importmap::ModuleInspector. It is no parser: it knows only enough to say
-# where a literal ends, because one literal read wrong puts every quote after
-# it out of step, and the rest of the file is then read inside out.
+# Importmap::ModuleInspector and Importmap::ImportScanner. It is no parser: it
+# knows only enough to say where a literal ends, because one literal read wrong
+# puts every quote after it out of step, and the rest of the file is then read
+# inside out.
 #
 # Two things need more than a regexp. A `/` opens a regex literal or divides
 # depending on what came before it, and before a `)` that means what came
 # before its `(`: `if (x) /re/` against `f(x) / 2`. And a template literal
 # holds code that can hold further templates.
 class Importmap::JavascriptLexer
-  Token = Struct.new(:kind, :text) # :nodoc:
+  NO_TOKENS = [].freeze # :nodoc:
+  # +interpolated+ holds the Tokens of the code in a template literal's `${…}`,
+  # the braces and any template nested in it included, without the text between.
+  Token = Struct.new(:kind, :text, :interpolated) do # :nodoc:
+    def initialize(kind, text, interpolated = NO_TOKENS)
+      super
+    end
+  end
 
   BLOCK_COMMENT_REGEXP = %r{/\*.*?\*/}m.freeze # :nodoc:
   LINE_COMMENT_REGEXP = %r{//[^\n]*}.freeze # :nodoc:
@@ -58,8 +66,14 @@ class Importmap::JavascriptLexer
     tokens = []
 
     until @scanner.eos?
-      token = next_token
+      append(tokens, next_token)
+    end
 
+    tokens
+  end
+
+  private
+    def append(tokens, token)
       if token.kind == :code && tokens.last&.kind == :code
         tokens.last.text << token.text
       else
@@ -67,10 +81,6 @@ class Importmap::JavascriptLexer
       end
     end
 
-    tokens
-  end
-
-  private
     def next_token
       if (text = @scanner.scan(SPACE_REGEXP))
         Token.new(:code, text)
@@ -78,17 +88,20 @@ class Importmap::JavascriptLexer
         Token.new(:block_comment, text)
       elsif (text = @scanner.scan(LINE_COMMENT_REGEXP))
         Token.new(:line_comment, text)
-      elsif (text = scan_literal)
-        follow(text, regexp_next: false)
-        Token.new(:literal, text)
+      elsif (token = scan_literal)
+        follow(token.text, regexp_next: false)
+        token
       else
-        # A copy: #tokens appends to it, and what it was is still @previous.
+        # A copy: #append appends to it, and what it was is still @previous.
         Token.new(:code, scan_code.dup)
       end
     end
 
     def scan_literal
-      scan_template || scan_string_or_regexp
+      return scan_template if @scanner.match?(/`/)
+
+      text = scan_string_or_regexp
+      Token.new(:literal, text) if text
     end
 
     def scan_string_or_regexp
@@ -106,7 +119,8 @@ class Importmap::JavascriptLexer
     end
 
     def scan_flat_template
-      scan_closed("`", FLAT_TEMPLATE_REGEXP) { @scanner.rest_size }
+      text = scan_closed("`", FLAT_TEMPLATE_REGEXP) { @scanner.rest_size }
+      Token.new(:literal, text) if text
     end
 
     # An opener that never closes is stepped over, and so is every other of its
@@ -157,62 +171,64 @@ class Importmap::JavascriptLexer
     # nothing better is known, and trying again at every backtick would be
     # quadratic.
     def scan_template
-      return unless @scanner.match?(/`/)
       return scan_flat_template unless @nested_templates
 
       start = @scanner.pos
       state = [ @previous, @before_previous, @parentheses, @regexp_next ]
-      closed = skip_template
+      interpolated = scan_interpolations
       stop = @scanner.pos
       @previous, @before_previous, @parentheses, @regexp_next = state
       @scanner.pos = start
 
-      if closed
+      if interpolated
         text = @scanner.string.byteslice(start, stop - start)
         @scanner.pos = stop
-        text
+        Token.new(:literal, text, interpolated)
       else
         @nested_templates = false
         scan_flat_template
       end
     end
 
-    # Walks to the backtick that closes the template, keeping the depth of
-    # what is open on a stack rather than recursing, so a file can't nest its
+    # Walks to the backtick that closes the template and returns the Tokens of
+    # the code on the way, or nil when it never closes. The depth of what is
+    # open is kept on a stack rather than recursing, so a file can't nest its
     # way to a SystemStackError. A number is the braces open in a `${…}`.
-    def skip_template
+    def scan_interpolations
+      tokens = []
       @scanner.getch
       @parentheses = []
       open = [ :template ]
 
       until open.empty?
-        return false if @scanner.eos?
+        return if @scanner.eos?
 
         if open.last == :template
           @scanner.skip(TEMPLATE_TEXT_REGEXP)
-          if @scanner.skip(/\$\{/)
+          if (text = @scanner.scan(/\$\{/))
             open.push(0)
+            append(tokens, Token.new(:code, text))
             follow("{", regexp_next: true)
           elsif @scanner.skip(/`/)
             open.pop
             follow("`", regexp_next: false)
           else
-            return false
+            return
           end
         elsif @scanner.skip(/`/)
           open.push(:template)
-        elsif @scanner.skip(SPACE_REGEXP) || scan_block_comment || @scanner.skip(LINE_COMMENT_REGEXP)
-          next
-        elsif scan_string_or_regexp
-          follow("literal", regexp_next: false)
         else
-          case scan_code
+          token = next_token
+          append(tokens, token)
+          next unless token.kind == :code
+
+          case token.text
           when "{" then open[-1] += 1
           when "}" then open.last.zero? ? open.pop : open[-1] -= 1
           end
         end
       end
 
-      true
+      tokens
     end
 end

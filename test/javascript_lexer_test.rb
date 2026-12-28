@@ -72,7 +72,21 @@ class Importmap::JavascriptLexerTest < ActiveSupport::TestCase
 
   test "code between two literals or comments is one token" do
     assert_equal [ [ :code, "a = b(" ], [ :literal, "'c'" ], [ :code, ") / d; " ], [ :line_comment, "// e" ] ],
-      tokens("a = b('c') / d; // e").map(&:to_a)
+      kinds_and_texts(tokens("a = b('c') / d; // e"))
+  end
+
+  test "a template carries the tokens of its interpolations, nested ones included" do
+    template = tokens("`a${b('c') /* d */ + `e${f}g`}h${/i/}`").sole
+
+    assert_equal [
+      [ :code, "${b(" ], [ :literal, "'c'" ], [ :code, ") " ], [ :block_comment, "/* d */" ],
+      [ :code, " + ${f}}${" ], [ :literal, "/i/" ], [ :code, "}" ]
+    ], kinds_and_texts(template.interpolated)
+  end
+
+  test "a literal without interpolations carries none" do
+    [ "'a'", "/a/", "`a`" ].each { |literal| assert_empty tokens(literal).sole.interpolated }
+    assert_empty tokens("`a${`").first.interpolated, "a template that never closes"
   end
 
   test "an apostrophe in a line comment opens no string" do
@@ -111,6 +125,10 @@ class Importmap::JavascriptLexerTest < ActiveSupport::TestCase
   private
     def tokens(source)
       Importmap::JavascriptLexer.new(source).tokens
+    end
+
+    def kinds_and_texts(tokens)
+      tokens.map { |token| [ token.kind, token.text ] }
     end
 
     def assert_literals(expected, source, message = source)

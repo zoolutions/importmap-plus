@@ -121,12 +121,49 @@ class Importmap::ImportScannerTest < ActiveSupport::TestCase
     assert_equal [], scan(%(this.executeType=getStringOption(e.executeType,["import","remerge"])))
   end
 
-  # Documented: this reads the source with regexes rather than parsing it, so
-  # an import statement spelled out inside a string literal counts. A pin that
-  # exists for it is the cautious direction — the alternative is missing a real
-  # import that a bundler wrote next to a string.
-  test "an import statement inside a string literal is still reported" do
-    assert_equal [ [ "lit", :static ] ], scan(%(const example = "import { html } from 'lit'";))
+  test "a string ending in from is not joined to the string after it" do
+    assert_equal [], scan(%(const d={a:"Pick one to choose from",b:"x"};))
+    assert_equal [], scan(%(const d={a:'Pick one to choose from',b:'x'};))
+    assert_equal [], scan(%(const s = "use import" + "x"))
+  end
+
+  test "text inside a literal is not an import, whatever it spells out" do
+    assert_equal [], scan(%(const example = "import { html } from 'lit'";))
+    assert_equal [], scan(%(const example = 'import("./lazy.js")';))
+    assert_equal [], scan("`from ${a}`")
+    assert_equal [], scan("const example = `import { html } from 'lit'`;")
+    assert_equal [], scan(%(const re = /import "lit"/;))
+  end
+
+  test "an import after a string that mentions one is read" do
+    assert_equal [ [ "./a.js", :static ], [ "x", :static ], [ "./lazy.js", :dynamic ] ],
+      scan(%(const s="choose from";import a from"./a.js";export*from"x";import("./lazy.js")))
+  end
+
+  test "a specifier holding the other kind of quote is read whole" do
+    assert_equal [ [ "./it's.js", :static ] ], scan(%(import "./it's.js";))
+    assert_equal [ [ "./it's.js", :dynamic ] ], scan(%(import("./it's.js")))
+  end
+
+  test "a comment between the parts of an import is stepped over" do
+    assert_equal [ [ "./lazy.js", :dynamic ] ], scan(%(import(/* webpackChunkName: "lazy" */ "./lazy.js")))
+    assert_equal [ [ "lit", :static ] ], scan(%(import a from /* the library */ "lit"))
+    assert_equal [ [ "lit", :static ] ], scan(%(import a/* the library */from"lit"))
+  end
+
+  test "an import with attributes or options is read" do
+    assert_equal [ [ "./a.json", :static ] ], scan(%(import a from "./a.json" with { type: "json" };))
+    assert_equal [ [ "./a.json", :dynamic ] ], scan(%(import("./a.json", { with: { type: "json" } })))
+  end
+
+  test "a specifier put together at runtime is ignored" do
+    assert_equal [], scan(%(import("./locales/" + lang)))
+    assert_equal [], scan('import(`./${"locales"}`)')
+  end
+
+  test "an import inside a template's interpolation is read, in source order" do
+    assert_equal [ [ "a", :static ], [ "./b.js", :dynamic ], [ "./c.js", :dynamic ], [ "d", :static ] ],
+      scan('import "a"; x = `from "y" ${await import("./b.js")} ${z ? `${import(/* c */ "./c.js")}` : "from"}`; import "d"')
   end
 
   private
