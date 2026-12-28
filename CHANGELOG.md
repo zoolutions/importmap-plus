@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A valid ES module is no longer kept remote as "not an ES module".** A `/`
+  that divides after a `)` was read as the start of a regex literal, and a
+  template literal inside another ended the outer one. Either could put the
+  rest of a minified file out of step, hiding its `export`:
+  `apexcharts/core@8.10.2` was pinned to its CDN URL, and `doctor` reported the
+  vendored file as an error. Literals and comments are now told apart by a small
+  lexer (`Importmap::JavascriptLexer`). A pin this already left with
+  `(remote: not an ES module)` stays remote until you run
+  `bin/importmap pin <package> --vendor`.
+
 ### Added
 
 - **Ruby 4.1 is supported** on Rails 7.2.4 and later in the 7.2 series, 8.1 and

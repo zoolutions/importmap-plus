@@ -1,0 +1,163 @@
+# frozen_string_literal: true
+
+require "strscan"
+
+# Splits JavaScript into comments, literals and the code between them, for
+# Importmap::ModuleInspector. It is no parser: it knows only enough to say
+# where a literal ends, because one literal read wrong puts every quote after
+# it out of step, and the rest of the file is then read inside out.
+#
+# Two things need more than a regexp. A `/` opens a regex literal or divides
+# depending on what came before it, and before a `)` that means what came
+# before its `(`: `if (x) /re/` against `f(x) / 2`. And a template literal
+# holds code that can hold further templates.
+class Importmap::JavascriptLexer
+  Token = Struct.new(:kind, :text) # :nodoc:
+
+  BLOCK_COMMENT_REGEXP = %r{/\*.*?\*/}m.freeze # :nodoc:
+  LINE_COMMENT_REGEXP = %r{//[^\n]*}.freeze # :nodoc:
+  # Unterminated, a string simply doesn't match and its quote is stepped over.
+  STRING_REGEXP = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/m.freeze # :nodoc:
+  # The body allows an escape or a character class, since both can hold the
+  # delimiter.
+  REGEXP_LITERAL_REGEXP = %r{/(?![*/])(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+/[dgimsuvy]*}.freeze # :nodoc:
+  # A template read without its nested templates: the fallback for a file with
+  # one that never closes.
+  FLAT_TEMPLATE_REGEXP = /`(?:[^`\\]|\\.)*`/m.freeze # :nodoc:
+  TEMPLATE_TEXT_REGEXP = /(?:[^`\\$]|\\.|\$(?!\{))+/m.freeze # :nodoc:
+  SPACE_REGEXP = /\s+/.freeze # :nodoc:
+  # Whole words, so a keyword is never found at the end of an identifier, and
+  # `++`, `--` and `...`, which mean something else than their last character.
+  CODE_REGEXP = /[\p{Word}$]+|\+\+|--|\.\.\.|./m.freeze # :nodoc:
+
+  # What a regex literal can follow. A `}` is taken for the end of a block:
+  # dividing an object literal or a function is the rarer of the two.
+  BEFORE_REGEXP = (%w[ ( , = : \[ ! & | ? { } ; + - * % ~ ^ < > ... ] +
+    %w[ return throw typeof case in of do else yield await delete void instanceof new ]).to_h { |token| [ token, true ] }.freeze # :nodoc:
+  # The keywords whose parentheses end in a statement, not in a value.
+  BEFORE_CONDITION = %w[ if while for with ].freeze # :nodoc:
+
+  def initialize(source)
+    @scanner = StringScanner.new(source)
+    @previous = nil
+    @after_dot = false
+    @parentheses = []
+    @regexp_next = true
+    @nested_templates = true
+  end
+
+  # Every character of the source, in order, as Tokens of kind :block_comment,
+  # :line_comment, :literal or :code.
+  def tokens
+    tokens = []
+    tokens << next_token until @scanner.eos?
+    tokens
+  end
+
+  private
+    def next_token
+      if (text = @scanner.scan(SPACE_REGEXP))
+        Token.new(:code, text)
+      elsif (text = @scanner.scan(BLOCK_COMMENT_REGEXP))
+        Token.new(:block_comment, text)
+      elsif (text = @scanner.scan(LINE_COMMENT_REGEXP))
+        Token.new(:line_comment, text)
+      elsif (text = scan_literal)
+        follow(text, regexp_next: false)
+        Token.new(:literal, text)
+      else
+        Token.new(:code, scan_code)
+      end
+    end
+
+    def scan_literal
+      @scanner.scan(STRING_REGEXP) || scan_template || (@regexp_next && @scanner.scan(REGEXP_LITERAL_REGEXP)) || nil
+    end
+
+    def scan_code
+      text = @scanner.scan(CODE_REGEXP)
+      property = @previous == "."
+
+      case text
+      when "("
+        @parentheses.push(!@after_dot && BEFORE_CONDITION.include?(@previous))
+        follow(text, regexp_next: true)
+      when ")"
+        follow(text, regexp_next: @parentheses.pop || false)
+      else
+        follow(text, regexp_next: !property && BEFORE_REGEXP.key?(text))
+      end
+
+      text
+    end
+
+    def follow(text, regexp_next:)
+      @after_dot = @previous == "."
+      @previous = text
+      @regexp_next = regexp_next
+    end
+
+    # A template is one literal whatever its `${…}` hold. When one never
+    # closes, the file is read as if templates couldn't nest: from here on
+    # nothing better is known, and trying again at every backtick would be
+    # quadratic.
+    def scan_template
+      return unless @scanner.match?(/`/)
+      return @scanner.scan(FLAT_TEMPLATE_REGEXP) unless @nested_templates
+
+      start = @scanner.pos
+      state = [ @previous, @after_dot, @parentheses, @regexp_next ]
+      closed = skip_template
+      stop = @scanner.pos
+      @previous, @after_dot, @parentheses, @regexp_next = state
+      @scanner.pos = start
+
+      if closed
+        text = @scanner.string.byteslice(start, stop - start)
+        @scanner.pos = stop
+        text
+      else
+        @nested_templates = false
+        @scanner.scan(FLAT_TEMPLATE_REGEXP)
+      end
+    end
+
+    # Walks to the backtick that closes the template, keeping the depth of
+    # what is open on a stack rather than recursing, so a file can't nest its
+    # way to a SystemStackError. A number is the braces open in a `${…}`.
+    def skip_template
+      @scanner.getch
+      open = [ :template ]
+
+      until open.empty?
+        return false if @scanner.eos?
+
+        if open.last == :template
+          @scanner.skip(TEMPLATE_TEXT_REGEXP)
+          if @scanner.skip(/\$\{/)
+            open.push(0)
+            @parentheses = []
+            follow("{", regexp_next: true)
+          elsif @scanner.skip(/`/)
+            open.pop
+            follow("`", regexp_next: false)
+          else
+            return false
+          end
+        elsif @scanner.skip(/`/)
+          open.push(:template)
+        elsif @scanner.skip(SPACE_REGEXP) || @scanner.skip(BLOCK_COMMENT_REGEXP) || @scanner.skip(LINE_COMMENT_REGEXP)
+          next
+        elsif @scanner.skip(STRING_REGEXP) || (@regexp_next && @scanner.skip(REGEXP_LITERAL_REGEXP))
+          follow("literal", regexp_next: false)
+        else
+          case scan_code
+          when "{" then open[-1] += 1
+          when "}" then open.last.zero? ? open.pop : open[-1] -= 1
+          end
+        end
+      end
+
+      true
+    end
+end
