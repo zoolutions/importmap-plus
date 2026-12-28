@@ -40,15 +40,15 @@ class Importmap::ImportScanner
       (?:from|import)\s*"(\d+)"
     )
   /x.freeze # :nodoc:
-  # What a string has to hold to name a module: something, no whitespace or
-  # backtick, no `${` interpolation, and at least one word character. A file
-  # the lexer misread can still offer up prose.
-  SPECIFIER_REGEXP = /\A(?!.*\$\{)[^\s`]*\w[^\s`]*\z/.freeze # :nodoc:
+  # What a string has to hold to name a module: something, no whitespace,
+  # control character or backtick, no `${` interpolation, and at least one word
+  # character. A file the lexer misread can still offer up prose.
+  SPECIFIER_REGEXP = /\A(?!.*\$\{)[^\s`[:cntrl:]]*\w[^\s`[:cntrl:]]*\z/.freeze # :nodoc:
 
   # A dot and the space between it and the property it names, which the
   # lookbehind of IMPORT_REGEXP can't look past. Not the dot of a number, after
   # which a new statement can start.
-  SPACED_DOT_REGEXP = /(?<![\w$])((?!\d)[\w$]*+)(?<!\.)\.\s+/.freeze # :nodoc:
+  SPACED_DOT_REGEXP = /(?<![\w$])((?!\d)[\w$]*+)(?<!\.\.)\.\s+/.freeze # :nodoc:
   # Whether there is any such dot to look for: the search above stops at every
   # word, and hardly any file has one.
   SPACED_KEYWORD_REGEXP = /\.\s+(?:import|from)/.freeze # :nodoc:
@@ -97,8 +97,8 @@ class Importmap::ImportScanner
       end
     end
 
-    # The string's value, which is what the browser resolves. An escaped control
-    # character becomes a space: no specifier holds either.
+    # The string's value, which is what the browser resolves. A `\n` or its like
+    # becomes a space: no specifier holds either.
     def unescape(string)
       return string unless string.include?("\\")
 

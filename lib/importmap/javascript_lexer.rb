@@ -26,8 +26,8 @@ class Importmap::JavascriptLexer
   BLOCK_COMMENT_REGEXP = %r{/\*.*?\*/}m.freeze # :nodoc:
   LINE_COMMENT_REGEXP = %r{//[^\n]*}.freeze # :nodoc:
   STRING_REGEXPS = {
-    '"' => /"(?:[^"\\\n]|\\.)*+"/m,
-    "'" => /'(?:[^'\\\n]|\\.)*+'/m
+    '"' => /"(?:[^"\\\n]|\\(?:\r\n|.))*+"/m,
+    "'" => /'(?:[^'\\\n]|\\(?:\r\n|.))*+'/m
   }.freeze # :nodoc:
   # The body allows an escape or a character class, since both can hold the
   # delimiter.
@@ -36,7 +36,7 @@ class Importmap::JavascriptLexer
   # one that never closes.
   FLAT_TEMPLATE_REGEXP = /`(?:[^`\\]|\\.)*+`/m.freeze # :nodoc:
   # How far a string or a regex literal that doesn't close can have been read.
-  REST_OF_LINE_REGEXP = /(?:[^\\\n]|\\.)*+/m.freeze # :nodoc:
+  REST_OF_LINE_REGEXP = /(?:[^\\\n]|\\(?:\r\n|.))*+/m.freeze # :nodoc:
   TEMPLATE_TEXT_REGEXP = /(?:[^`\\$]|\\.|\$(?!\{))+/m.freeze # :nodoc:
   SPACE_REGEXP = /\s+/.freeze # :nodoc:
   # Whole words, so a keyword is never found at the end of an identifier, and

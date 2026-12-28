@@ -78,7 +78,7 @@ class Importmap::ImportScannerTest < ActiveSupport::TestCase
 
   test "a method called import is not an import" do
     assert_equal [], scan(%(loader.import("./a.js"); reimport("./b.js");))
-    [ "loader./* lazily */import", "loader. import", "loader. /* lazily */ import", "l1.// lazily\nimport", "f()?. import" ].each do |call|
+    [ "loader./* lazily */import", "loader. import", "loader. /* lazily */ import", "l1.// lazily\nimport", "f()?. import", "1.. import" ].each do |call|
       assert_equal [], scan(%(#{call}("./a.js"))), call
     end
   end
@@ -94,11 +94,16 @@ class Importmap::ImportScannerTest < ActiveSupport::TestCase
     assert_equal [ [ "./it's.js", :static ] ], scan("import './it\\'s.js'")
     assert_equal [ [ "./\\u0061.js", :static ] ], scan('import "./\\\\u0061.js"')
     assert_equal [ [ "./ab.js", :static ] ], scan("import './a\\\nb.js'")
+    assert_equal [ [ "./ab.js", :static ] ], scan("import './a\\\r\nb.js'")
   end
 
   test "a string whose escapes name no module is ignored" do
     assert_equal [], scan('import "./a\\nb.js"')
     assert_equal [], scan('import "\\u0020"')
+    assert_equal [], scan('import "./a\\x00.js"')
+  end
+
+  test "an escape that is no character is read as the replacement character" do
     [ 'import "./\\ud83d.js"', 'import "./\\u{ffffff}.js"' ].each do |source|
       assert_equal [ [ "./\uFFFD.js", :static ] ], scan(source).map { |specifier, kind| [ specifier.squeeze("\uFFFD"), kind ] }
     end

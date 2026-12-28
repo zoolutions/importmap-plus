@@ -111,6 +111,11 @@ class Importmap::JavascriptLexerTest < ActiveSupport::TestCase
     assert_empty tokens("`a${`").first.interpolated, "a template that never closes"
   end
 
+  test "a string continued on the next line is one literal, whatever ends the line" do
+    assert_literals [ "'a\\\nb'" ], "x='a\\\nb'"
+    assert_literals [ "'a\\\r\nb'", '"c\\' + "\r\n" + 'd"' ], "x='a\\\r\nb'+\"c\\\r\nd\""
+  end
+
   test "an apostrophe in a line comment opens no string" do
     assert_literals [ "'a'" ], "// don't\nx='a'"
   end
