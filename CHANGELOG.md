@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.2.0 (2026-12-28)
+
 ### Added
 
 - **Ruby 4.1 is supported** on Rails 7.2.4 and later in the 7.2 series, 8.1 and
