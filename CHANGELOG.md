@@ -9,6 +9,20 @@
   7.0 doesn't declare `tsort`, a bundled gem since Ruby 4.1, and 7.1 and 8.0
   pass an option the json 3 that comes with Ruby 4.1 rejects.
 
+### Fixed
+
+- **A valid ES module is no longer kept remote as "not an ES module".** A `/`
+  that divides after a `)` was read as the start of a regex literal, and a
+  template literal inside another ended the outer one. Either could put the
+  rest of a minified file out of step, hiding its `export`:
+  `apexcharts/core@8.10.2` was pinned to its CDN URL, and `doctor` reported the
+  vendored file as an error. Literals and comments are now told apart by a small
+  lexer (`Importmap::JavascriptLexer`). A pin this already left with
+  `(remote: not an ES module)` stays remote, also when you `pin` it again.
+  `bin/importmap pin <package> --vendor` vendors it, and this check is skipped
+  for it from then on. To keep the check, `unpin` the package first, then `pin`
+  it.
+
 ## 2.1.0 (2026-10-16)
 
 ### Added

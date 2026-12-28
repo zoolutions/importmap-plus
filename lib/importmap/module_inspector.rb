@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-require "strscan"
+require "importmap/javascript_lexer"
 
 # Decides whether a downloaded ESM file can stand alone as the single file an
 # import map entry points at. A vendored package is exactly one file served
@@ -51,28 +51,6 @@ class Importmap::ModuleInspector
     "wasm"             => WASM_REGEXP
   }.freeze # :nodoc:
 
-  # A string literal, consumed whole so nothing inside it is ever read as
-  # code. Unterminated, it simply doesn't match and the quote is stepped over.
-  STRING_REGEXP = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/m.freeze # :nodoc:
-  # A regex literal, consumed whole for the same reason: `/[/*]/` otherwise
-  # hands the block-comment matcher an opener and loses the file to the next
-  # `*/`. The body allows an escape or a character class, since both can hold
-  # the delimiter.
-  REGEXP_LITERAL_REGEXP = %r{/(?![*/])(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+/[dgimsuvy]*}.freeze # :nodoc:
-  # Whether a `/` opens a regex literal or divides depends on the token before
-  # it. Getting it wrong can only keep text that should have been dropped —
-  # never drop text that should have been kept — so the cautious reading is
-  # the safe one here too. Only the tail of what has been kept is looked at:
-  # matching the whole buffer at every slash is quadratic, and pdf.js is a
-  # megabyte of minified source with a slash in every other line.
-  # `)` and `}` are in the set even though they also end an expression that a
-  # `/` would divide: reading `(a + b) / 2` as a regex keeps the text either
-  # way, while leaving them out lets `if (x) /[/*]/` open a false comment.
-  # Verified against 31 published packages — no verdict changes.
-  BEFORE_REGEXP_LITERAL_REGEXP =
-    /(?:[(,=:\[!&|?{};+\-*%~^<>)\}]|\b(?:return|throw|typeof|case|in|of|do|else|yield|await|delete|void|instanceof|new))\s*\z/.freeze # :nodoc:
-  BLOCK_COMMENT_REGEXP = %r{/\*.*?\*/}m.freeze # :nodoc:
-
   # An ESM statement, in every spelling a published bundle uses: `import "x"`,
   # `import a from "b"`, `import a, {b} from "c"`, `import{a}from"b"`,
   # `export{a}`, `export * from "b"`, `export default`, and `export` in front
@@ -101,7 +79,6 @@ class Importmap::ModuleInspector
     (?<![\w.$])(?:module\s*\.\s*exports|exports\s*(?:\.\s*[\w$]+|\[[^\]]+\])\s*=|require\s*\(|define\s*\(|typeof\s+(?:exports|module|define)\s*[!=]=) |
     \.\s*exports\s*=
   /x.freeze # :nodoc:
-  LINE_COMMENT_REGEXP = %r{//[^\n]*}.freeze # :nodoc:
 
   attr_reader :source
 
@@ -165,49 +142,28 @@ class Importmap::ModuleInspector
     # otherwise keep a self-contained package remote; photoswipe alone carries
     # 76 of them.
     #
-    # The scan walks the source instead of running a `/\*.*?\*/` over it,
-    # because that regex reads a `"/*"` inside a string as a comment opener and
-    # swallows the code up to the next `*/` — and an `import "./sibling.js"`
-    # swallowed there is precisely the 404 this class exists to catch. Strings
-    # are matched first and kept whole, so a comment opener inside one is never
-    # reached.
+    # JavascriptLexer decides what is a comment, because a `/\*.*?\*/` run
+    # over the source reads a `"/*"` inside a string as an opener and swallows
+    # the code up to the next `*/` — and an `import "./sibling.js"` swallowed
+    # there is precisely the 404 this class exists to catch.
     #
-    # Line comments are left alone. Stripping them would mean reading `//` as
-    # an opener inside a regex literal such as `[//]`, which is the same trap
-    # in the same dangerous direction, and nothing is known to hide behind one.
     # With +statements_only+ the line comments go too, and every literal is
     # emptied rather than kept — its delimiters stay, so `import "x"` still
     # reads as an import statement while the text inside it stops being read
-    # as code at all. That mode feeds only the ES-module check, where the
-    # `[//]` trap above can at worst send a package on to the next CDN.
-    # With +line_comments+ alone they go but literals are kept, for the import
-    # scanner: the trap there can at worst miss an import in the doctor's
-    # report, where prose in a comment is a false error on every run.
+    # as code at all. With +line_comments+ alone they go but literals are
+    # kept, for the import scanner.
     def without_block_comments(statements_only: false, line_comments: statements_only)
-      scanner = StringScanner.new(source)
-      kept    = +""
-
-      until scanner.eos?
-        if scanner.skip(BLOCK_COMMENT_REGEXP) || (line_comments && scanner.skip(LINE_COMMENT_REGEXP))
-          next
-        elsif (literal = scanner.scan(STRING_REGEXP)) ||
-              (regexp_literal_next?(kept, scanner) && (literal = scanner.scan(REGEXP_LITERAL_REGEXP)))
-          kept << (statements_only ? literal[0, 1] * 2 : literal)
-        else
-          kept << scanner.getch
+      tokens.each_with_object(+"") do |token, kept|
+        case token.kind
+        when :block_comment then next
+        when :line_comment  then kept << token.text unless line_comments
+        when :literal       then kept << (statements_only ? token.text[0, 1] * 2 : token.text)
+        else kept << token.text
         end
       end
-
-      kept
     end
 
-    # Wide enough for the longest keyword above plus the indentation a
-    # pretty-printed file can put between it and the slash; a keyword the
-    # window cuts in half simply reads as division, which keeps less.
-    REGEXP_LOOKBEHIND_LIMIT = 32 # :nodoc:
-
-    def regexp_literal_next?(kept, scanner)
-      scanner.match?(%r{/}) &&
-        (kept[-REGEXP_LOOKBEHIND_LIMIT..] || kept).match?(BEFORE_REGEXP_LITERAL_REGEXP)
+    def tokens
+      @tokens ||= Importmap::JavascriptLexer.new(source).tokens
     end
 end

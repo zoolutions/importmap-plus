@@ -228,6 +228,30 @@ class Importmap::ModuleInspectorTest < ActiveSupport::TestCase
     assert_not_es_module %(define(function() { return md5 }))
   end
 
+  # apexcharts/core 8.10.2, in miniature. Read as a regex literal, the division
+  # runs up to the next real one, whose backtick then turns every template
+  # after it inside out; `//www…` reads as a comment and takes the export along.
+  test "a division after a parenthesis does not hide the export at the end of the file" do
+    source = <<~'JS'.delete("\n")
+      const e=t=>parseInt(t,16)/(t>4?255:1);
+      const f=t=>t.replace(/[` ~!]/g,"");
+      const g=()=>`http://www.w3.org/2000/svg`;
+      this.exports=g;
+      export{e as default};
+    JS
+
+    assert_es_module source
+  end
+
+  test "a template inside a template does not hide the export after it" do
+    assert_es_module 'const a=t=>`<a href="${t?`http://a.example`:``}">`;b.exports=a;export{a}'
+  end
+
+  test "a comment opener after a division is still a comment" do
+    assert_vendorable %(const a=(b)/2;/* new Worker("./w.js") */const c=1/2;export default a)
+    assert_reason "workers", %(const a=(b)/2;const s="/*";const w=new Worker(u);const e="*/";const c=1/2)
+  end
+
   test "a module.exports written about in a comment still counts against the file" do
     assert_not_es_module %(/** sets module.exports */ var a = require("x"))
   end
